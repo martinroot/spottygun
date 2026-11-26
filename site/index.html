@@ -53,6 +53,8 @@
       <button class="nav-item" data-go="catalog"><svg><use href="#i-disc"/></svg> Discover</button>
       <button class="nav-item" data-go="liked"><svg><use href="#i-heart"/></svg> Liked tracks</button>
       <button class="nav-item" data-go="history"><svg><use href="#i-history"/></svg> Generation history</button>
+      <button class="nav-item" data-go="orders"><svg><use href="#i-clock"/></svg> My orders</button>
+      <button class="nav-item" data-go="billing"><svg><use href="#i-bolt"/></svg> Billing</button>
     </nav>
     <div class="sidebar-foot"><span class="engine-icon"><svg><use href="#i-wave"/></svg></span><div><strong>Local audio engine</strong><small>Procedural synthesis</small></div><span class="live-dot"></span></div>
   </aside>
@@ -62,7 +64,10 @@
       <div class="top-actions">
         <button class="search-trigger" id="open-search"><svg><use href="#i-search"/></svg><span>Search tracks...</span><kbd>/</kbd></button>
         <button class="button outline top-new" data-go="batch"><svg><use href="#i-plus"/></svg> New batch</button>
-        <span class="avatar" aria-label="Studio workspace">SG</span>
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Switch to light theme" aria-pressed="false"><svg><use href="#i-bolt"/></svg></button>
+        <button class="button outline" id="auth-open" type="button" data-action="auth">Sign in</button>
+        <span class="avatar" id="avatar" hidden aria-label="Account">SG</span>
+        <button class="icon-btn" id="user-menu" type="button" hidden aria-label="Account menu" data-action="user-menu"><svg><use href="#i-more"/></svg></button>
       </div>
     </header>
     <main id="main"></main>
