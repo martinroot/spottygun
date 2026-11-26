@@ -26,3 +26,11 @@ test('toggleStep rejects invalid lane and index', () => {
   assert.throws(() => C.toggleStep(a, 'guitar', 0), /Unknown lane/);
   assert.throws(() => C.toggleStep(a, 'lead', 16), /Step index/);
 });
+
+test('randomize is deterministic for a fixed rng', () => {
+  const a = C.defaultComposition();
+  const b = C.randomize(a, 123, C.makeRng(123));
+  const c = C.randomize(a, 123, C.makeRng(123));
+  assert.deepEqual(b, c);
+  for (const lane of C.LANES) assert.equal(b.lanes[lane].length, 16);
+});
