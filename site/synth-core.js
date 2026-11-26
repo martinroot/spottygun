@@ -18,7 +18,17 @@
     return buffer;
   }
 
-  const api = {SAMPLE_RATE, wav};
+  function randomSource(seed) {
+    let n = seed >>> 0;
+    return () => {
+      n += 0x6D2B79F5;
+      let t = Math.imul(n ^ (n >>> 15), n | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const api = {SAMPLE_RATE, randomSource, wav};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SynthCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
