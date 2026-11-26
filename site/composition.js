@@ -18,11 +18,18 @@
     };
   }
 
+  function toggleStep(comp, lane, index) {
+    if (!LANES.includes(lane)) throw new Error('Unknown lane: ' + lane);
+    if (!Number.isInteger(index) || index < 0 || index > 15) throw new Error('Step index out of range: ' + index);
+    const lanes = {...comp.lanes, [lane]: comp.lanes[lane].map((v, i) => i === index ? (v ? 0 : 1) : v)};
+    return {...comp, lanes};
+  }
+
   function durationOf(comp) {
     return clamp(comp?.bars, 1, 8, 1) * 4 * 60 / clamp(comp?.bpm, 55, 190, 108);
   }
 
-  const api = {LANES, defaultComposition, durationOf};
+  const api = {LANES, defaultComposition, toggleStep, durationOf};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Composition = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

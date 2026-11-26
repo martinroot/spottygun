@@ -11,3 +11,18 @@ test('default composition has four 16-step lanes', () => {
   }
   assert.equal(C.durationOf(comp), 2 * 4 * 60 / 108);
 });
+
+test('toggleStep flips exactly one step without mutating input', () => {
+  const a = C.defaultComposition();
+  const before = a.lanes.lead.slice();
+  const b = C.toggleStep(a, 'lead', 0);
+  assert.equal(b.lanes.lead[0], before[0] ? 0 : 1);
+  assert.deepEqual(a.lanes.lead, before);
+  assert.deepEqual(b.lanes.drums, a.lanes.drums);
+});
+
+test('toggleStep rejects invalid lane and index', () => {
+  const a = C.defaultComposition();
+  assert.throws(() => C.toggleStep(a, 'guitar', 0), /Unknown lane/);
+  assert.throws(() => C.toggleStep(a, 'lead', 16), /Step index/);
+});
