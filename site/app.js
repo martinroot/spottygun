@@ -75,15 +75,18 @@ const seededPlaylists = [
   {id:'pl-night',name:'Night Drive',tracks:['demo-1','demo-6','demo-3','demo-7']},
   {id:'pl-focus',name:'Low Light Radio',tracks:['demo-2','demo-8','demo-4','demo-5']}
 ];
-const views = {studio:'Overview',batch:'Batch generator',variations:'Variations',playlists:'Playlist builder',catalog:'Discover',liked:'Liked tracks',history:'Generation history',results:'Batch results',orders:'My orders',billing:'Billing'};
+const views = {studio:'Overview',batch:'Batch generator',variations:'Variations',arranger:'Track arranger',playlists:'Playlist builder',catalog:'Discover',liked:'Liked tracks',history:'Generation history',results:'Batch results',orders:'My orders',billing:'Billing'};
 function restore() {
   try {
     const value = JSON.parse(localStorage.getItem('spottygun-v1'));
-    if (value && ['tracks','jobs','liked','playlists'].every(key => Array.isArray(value[key]))) return value;
+    if (value && ['tracks','jobs','liked','playlists'].every(key => Array.isArray(value[key]))) {
+      return {...value, compositions:Array.isArray(value.compositions) ? value.compositions : []};
+    }
   } catch {}
-  return {tracks:[],jobs:[],liked:[],playlists:seededPlaylists};
+  return {tracks:[],jobs:[],liked:[],playlists:seededPlaylists,compositions:[]};
 }
 let db = restore();
+const compositions = () => Array.isArray(db.compositions) ? db.compositions : [];
 function commit(next) {
   try { localStorage.setItem('spottygun-v1',JSON.stringify(next)); }
   catch { notify('Browser storage is full or unavailable. This change is available for this session.'); }
@@ -95,7 +98,7 @@ const current = {
   view:'studio', form:{...defaultForm}, filter:'All', activeTrack:samples[0].id, playing:false,
   queue:samples.map(track => track.id), shuffle:false, repeat:false, selection:new Set(),
   playlistName:'', playlistOrder:'Selected order', playlistEdit:null, batchId:null,
-  variation:samples[0].id, variantCount:4, variantMode:'New arrangement', pending:null, csvPrompts:null
+  variation:samples[0].id, variantCount:4, variantMode:'New arrangement', pending:null, csvPrompts:null, composition:null
 };
 const main = $('#main');
 const audio = $('#audio');
@@ -249,7 +252,91 @@ async function billingPage() {
       <p>Paid status is set only by a signed OpenPay webhook; repeated webhooks do not duplicate payments.</p>
     </section>`;
 }
-const renderers = {studio:overview,batch:batchPage,variations:variationPage,catalog:catalogPage,liked:()=>catalogPage(true),playlists:playlistPage,history:historyPage,results:jobPage,orders:ordersPage,billing:billingPage};
+function arranger() {
+  const comp = current.composition || (current.composition = Composition.defaultComposition());
+  const lanes = Composition.LANES.map(lane => `
+    <div class="lane">
+      <div class="lane-head"><strong>${esc(lane)}</strong>
+        <button class="button outline" type="button" data-lane-random="${esc(lane)}">Randomize</button>
+        <button class="button text" type="button" data-lane-clear="${esc(lane)}">Clear</button>
+      </div>
+      <div class="steps">${comp.lanes[lane].map((on,index) => `
+        <button type="button" class="step${on ? ' on' : ''}" data-step="${esc(lane)}:${index}"
+          aria-label="${esc(lane)} step ${index + 1}" aria-pressed="${on}"></button>`).join('')}</div>
+    </div>`).join('');
+  return `${pageHead('Studio / 04','Track arranger','Paint four procedural lanes, then render one WAV from your pattern.',
+    btn('Play preview','play','data-action="arranger-preview"','primary') +
+    btn('Render WAV','down','data-action="arranger-render"') +
+    btn('Save composition','check','data-action="arranger-save"'))}
+    <section class="panel compose">
+      <div class="fields">
+        ${field('arranger-genre','Genre',genres,comp.genre)}
+        ${field('arranger-bars','Bars',[1,2,4,8],comp.bars)}
+        <div class="field"><label for="arranger-bpm">Tempo (BPM)</label>
+          <input id="arranger-bpm" type="number" min="55" max="190" value="${esc(comp.bpm)}"></div>
+        <div class="field"><label for="arranger-seed">Seed</label>
+          <input id="arranger-seed" type="number" min="0" value="${esc(comp.seed)}"></div>
+      </div>
+      <div class="lanes">${lanes}</div>
+      <div class="tools-row"><span class="pill lime" id="arranger-meta">${Math.round(Composition.durationOf(comp))}s · ${comp.bars * 16} steps</span></div>
+    </section>
+    <section class="section">${sectionHead('Saved compositions','Reload a saved lane pattern.')}${
+      compositions().length ? compositions().map(c => `
+        <div class="playlist-card"><span class="job-icon">${icon('stack')}</span>
+          <div><strong>${esc(c.title)}</strong><small>${esc(c.genre)} · ${c.bars} bars</small></div>
+          ${iconBtn('Load','arrow',`data-load-composition="${esc(c.id)}"`)}
+          ${iconBtn('Delete','close',`data-delete-composition="${esc(c.id)}"`)}</div>`).join('')
+      : empty('No saved compositions yet.')}</section>`;
+}
+
+function readArrangerForm() {
+  const base = current.composition || Composition.defaultComposition();
+  return Composition.validateComposition({
+    ...base,
+    genre: $('#arranger-genre')?.value || base.genre,
+    bars: Number($('#arranger-bars')?.value || base.bars),
+    bpm: Number($('#arranger-bpm')?.value || base.bpm),
+    seed: Number($('#arranger-seed')?.value || base.seed)
+  });
+}
+
+function materializeComposition(comp) {
+  const c = Composition.validateComposition(comp);
+  return {
+    id:id(), title:c.title, genre:c.genre, mood:'Energetic',
+    prompt:`Arranger pattern · ${c.bars} bars`, bpm:c.bpm,
+    duration:Math.round(Composition.durationOf(c)), art:1 + c.seed % 4, seed:c.seed,
+    artist:'Your studio · arranger', kind:'composition', composition:c
+  };
+}
+
+function previewComposition() {
+  const track = materializeComposition(readArrangerForm());
+  current.composition = track.composition;
+  db = {...db, tracks:[track,...db.tracks]};
+  playTrack(track.id,[track.id]);
+}
+
+function renderWavComposition() {
+  const track = materializeComposition(readArrangerForm());
+  current.composition = track.composition;
+  const job = {id:id(), name:`Arranger · ${track.title}`, created:Date.now(), tracks:[track.id]};
+  commit({...db, tracks:[track,...db.tracks], jobs:[job,...db.jobs]});
+  current.batchId = job.id;
+  navigate('results');
+  notify('Arranger WAV is ready.');
+}
+
+function saveComposition() {
+  const comp = readArrangerForm();
+  comp.id = id();
+  comp.saved = Date.now();
+  commit({...db, compositions:[comp,...compositions()]});
+  render();
+  notify('Composition saved.');
+}
+
+const renderers = {studio:overview,batch:batchPage,variations:variationPage,arranger:arranger,catalog:catalogPage,liked:()=>catalogPage(true),playlists:playlistPage,history:historyPage,results:jobPage,orders:ordersPage,billing:billingPage};
 let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
@@ -294,35 +381,40 @@ const audioRequests = new Map();
 const audioCache = new Map();
 let transportSequence = 0;
 let loadedId = null;
-function waveUrl(track) {
-  if (audioCache.has(track.id)) return audioCache.get(track.id);
+
+function ensureWorker() {
+  if (worker) return worker;
+  worker = new Worker('audio-worker.js');
+  worker.onmessage = ({data}) => {
+    const handler = audioRequests.get(data.id);
+    if (!handler) return;
+    audioRequests.delete(data.id);
+    if (data.error) handler.reject(new Error(data.error));
+    else handler.resolve(URL.createObjectURL(new Blob([data.buffer],{type:'audio/wav'})));
+  };
+  worker.onerror = () => {
+    for (const handler of audioRequests.values()) handler.reject(new Error('The audio engine stopped.'));
+    audioRequests.clear();
+    worker.terminate();
+    worker = null;
+  };
+  return worker;
+}
+
+function requestAudio(payload, key) {
+  if (audioCache.has(key)) return audioCache.get(key);
   const promise = new Promise((resolve,reject) => {
-    if (!worker) {
-      worker = new Worker('audio-worker.js');
-      worker.onmessage = ({data}) => {
-        const handler = audioRequests.get(data.id);
-        if (!handler) return;
-        audioRequests.delete(data.id);
-        if (data.error) handler.reject(new Error(data.error));
-        else handler.resolve(URL.createObjectURL(new Blob([data.buffer],{type:'audio/wav'})));
-      };
-      worker.onerror = () => {
-        for (const handler of audioRequests.values()) handler.reject(new Error('The audio engine stopped.'));
-        audioRequests.clear();
-        worker.terminate();
-        worker = null;
-      };
-    }
-    audioRequests.set(++request,{resolve,reject});
-    worker.postMessage({id:request,track});
+    const id = ++request;
+    audioRequests.set(id,{resolve,reject});
+    ensureWorker().postMessage({id,...payload});
   }).catch(error => {
-    audioCache.delete(track.id);
+    audioCache.delete(key);
     throw error;
   });
-  audioCache.set(track.id,promise);
+  audioCache.set(key,promise);
   return promise.then(url => {
     if (audioCache.size > 8) {
-      const stale = [...audioCache.keys()].find(trackId => ![track.id,current.activeTrack,loadedId].includes(trackId));
+      const stale = [...audioCache.keys()].find(k => ![key,current.activeTrack,loadedId].includes(k));
       if (stale) {
         audioCache.get(stale).then(URL.revokeObjectURL,()=>{});
         audioCache.delete(stale);
@@ -330,6 +422,13 @@ function waveUrl(track) {
     }
     return url;
   });
+}
+
+function waveUrl(track) {
+  const payload = track.kind === 'composition'
+    ? {kind:'composition', composition:track.composition}
+    : {track};
+  return requestAudio(payload, track.id);
 }
 async function playTrack(trackId, queue, toggle=true) {
   const track = getTrack(trackId);
@@ -850,6 +949,32 @@ document.addEventListener('click',event=>{
     const queue = [...dialog.querySelectorAll('[data-search-play]')].map(button=>button.dataset.searchPlay);
     dialog.close();playTrack(d.searchPlay,queue);return;
   }
+  if (d.step) {
+    const [lane,index] = d.step.split(':');
+    if (!current.composition) current.composition = Composition.defaultComposition();
+    current.composition = Composition.toggleStep(current.composition, lane, Number(index));
+    render(); return;
+  }
+  if (d.laneRandom || d.laneClear) {
+    const lane = d.laneRandom || d.laneClear;
+    const pattern = d.laneRandom
+      ? Composition.randomize(Composition.defaultComposition(), Date.now() >>> 0).lanes[lane]
+      : Array(16).fill(0);
+    current.composition = Composition.setLane(current.composition || Composition.defaultComposition(), lane, pattern);
+    render(); return;
+  }
+  if (d.loadComposition) {
+    const c = compositions().find(item => item.id === d.loadComposition);
+    if (c) { current.composition = JSON.parse(JSON.stringify(c)); render(); }
+    return;
+  }
+  if (d.deleteComposition) {
+    commit({...db, compositions:compositions().filter(item => item.id !== d.deleteComposition)});
+    render(); notify('Composition deleted.'); return;
+  }
+  if (d.action === 'arranger-preview') { previewComposition(); return; }
+  if (d.action === 'arranger-render') { renderWavComposition(); return; }
+  if (d.action === 'arranger-save') { saveComposition(); return; }
   if (d.action === 'auth') { showAuth('login'); return; }
   if (d.action === 'register') { showAuth('register'); return; }
   if (d.action === 'login') { showAuth('login'); return; }
@@ -900,6 +1025,12 @@ document.addEventListener('change',event=>{
     if(t.checked) current.selection.add(t.dataset.select);
     else current.selection.delete(t.dataset.select);
     $('#selection-count').textContent=`(${current.selection.size})`;
+  }
+  if (['arranger-genre','arranger-bars','arranger-bpm','arranger-seed'].includes(t.id)) {
+    const fieldName = {'arranger-genre':'genre','arranger-bars':'bars','arranger-bpm':'bpm','arranger-seed':'seed'}[t.id];
+    current.composition = Composition.validateComposition({...(current.composition || Composition.defaultComposition()),[fieldName]:t.value});
+    const meta = $('#arranger-meta');
+    if (meta) meta.textContent = `${Math.round(Composition.durationOf(current.composition))}s · ${current.composition.bars * 16} steps`;
   }
 });
 document.addEventListener('submit',async event=>{
