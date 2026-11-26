@@ -17,3 +17,12 @@ test('randomSource is deterministic for the same seed', () => {
   const a = S.randomSource(617), b = S.randomSource(617);
   assert.deepEqual(Array.from({length: 4}, () => a()), Array.from({length: 4}, () => b()));
 });
+
+test('createVoices finish returns a non-empty WAV buffer', () => {
+  const v = S.createVoices({frames: 240, drive: .8, rnd: S.randomSource(1)});
+  v.kick(0);
+  v.tone(0, .1, 60, .2, 0, 'lead');
+  const buf = v.finish();
+  assert.equal(String.fromCharCode(...new Uint8Array(buf, 0, 4)), 'RIFF');
+  assert.ok(buf.byteLength > 44);
+});
