@@ -637,6 +637,21 @@ async function buildJob(name,specs) {
     notify(`${tracks.length} tracks ready. Play any track to render its audio.`);
   } finally { current.pending = null; }
 }
+async function startGeneration(name, specs) {
+  if (!sessionUser) { notify('Sign in to save this batch as an order.'); showAuth('register'); return; }
+  try {
+    const { order } = await api('/orders', { method:'POST', body:{ name, specs } });
+    current.lastOrderId = order.id;
+    await buildJob(name, specs);
+    if (order.status === 'pending_payment') {
+      const { payUrl } = await api(`/orders/${order.id}/pay`, { method:'POST' });
+      if (payUrl) showDialog('Pay for this batch',
+        `<p>Order ${esc(order.id)} · $${(order.priceCents/100).toFixed(2)}</p>
+         <p>Open the payment form and keep this page — the order turns Paid when the signed webhook arrives.</p>
+         ${btn('Open payment form','up',`data-pay-url="${esc(payUrl)}"`,'primary')}`);
+    }
+  } catch (error) { notify(error.message); }
+}
 function generateBatch() {
   const f = current.form;
   const rows = current.csvPrompts || f.prompt.split(/\r?\n/).map(prompt=>({prompt:prompt.trim()})).filter(row=>row.prompt);
@@ -651,7 +666,7 @@ function generateBatch() {
     const title = jobName(row.title || row.prompt);
     return Array.from({length:Number(f.variants)},(_,i)=>({genre,mood,duration,bpm,prompt:row.prompt.slice(0,1200),title:Number(f.variants) > 1 ? `${title} · ${String(i+1).padStart(2,'0')}` : title}));
   });
-  buildJob(rows.length > 1 ? `Batch · ${rows.length} prompts` : jobName(rows[0].title || rows[0].prompt),specs);
+  startGeneration(rows.length > 1 ? `Batch · ${rows.length} prompts` : jobName(rows[0].title || rows[0].prompt), specs);
 }
 function generateVariations() {
   const track = getTrack(current.variation);
@@ -663,7 +678,7 @@ function generateVariations() {
   const specs = Array.from({length:Number(current.variantCount)},(_,i)=>({
     ...track,bpm,mood,prompt:prefix + track.prompt,title:`${jobName(track.title)} · Var ${String(i+1).padStart(2,'0')}`
   }));
-  buildJob(`${jobName(track.title)} Variations`,specs);
+  startGeneration(`${jobName(track.title)} Variations`, specs);
 }
 function clearPlaylist() {
   current.selection.clear();
