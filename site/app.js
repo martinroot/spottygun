@@ -5,6 +5,42 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const time = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2,'0')}`;
 const id = () => crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const cover = n => `assets/cover-${n}.webp`;
+const api = async (path, options = {}) => {
+  const response = await fetch(`/api${path}`, {
+    credentials: 'same-origin',
+    method: options.method || 'GET',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { status: response.status });
+  return data;
+};
+let sessionUser = null;
+function setUser(user) {
+  sessionUser = user || null;
+  syncAuthUi();
+}
+function syncAuthUi() {
+  const authButton = $('#auth-open');
+  const avatar = $('#avatar');
+  const menu = $('#user-menu');
+  if (!authButton || !avatar || !menu) return;
+  authButton.hidden = Boolean(sessionUser);
+  avatar.hidden = !sessionUser;
+  menu.hidden = !sessionUser;
+  avatar.textContent = sessionUser ? sessionUser.email.slice(0, 2).toUpperCase() : 'SG';
+}
+function applyTheme(theme) {
+  const value = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = value;
+  localStorage.setItem('spottygun-theme', value);
+  const button = $('#theme-toggle');
+  if (button) {
+    button.setAttribute('aria-pressed', String(value === 'light'));
+    button.setAttribute('aria-label', `Switch to ${value === 'light' ? 'dark' : 'light'} theme`);
+  }
+}
 const genres = ['Synthwave','Ambient','Techno','Lo-fi','Cinematic','House','Drum & Bass'];
 const tempos = [108,72,132,84,96,124,172];
 const moods = ['Energetic','Dark','Dreamy','Uplifting','Calm'];
@@ -39,7 +75,7 @@ const seededPlaylists = [
   {id:'pl-night',name:'Night Drive',tracks:['demo-1','demo-6','demo-3','demo-7']},
   {id:'pl-focus',name:'Low Light Radio',tracks:['demo-2','demo-8','demo-4','demo-5']}
 ];
-const views = {studio:'Overview',batch:'Batch generator',variations:'Variations',playlists:'Playlist builder',catalog:'Discover',liked:'Liked tracks',history:'Generation history',results:'Batch results'};
+const views = {studio:'Overview',batch:'Batch generator',variations:'Variations',playlists:'Playlist builder',catalog:'Discover',liked:'Liked tracks',history:'Generation history',results:'Batch results',orders:'My orders',billing:'Billing'};
 function restore() {
   try {
     const value = JSON.parse(localStorage.getItem('spottygun-v1'));
@@ -191,9 +227,35 @@ function historyPage() {
     <section class="panel view-panel"><h2>Your batches</h2>${db.jobs.length ? db.jobs.map(job=>`<button class="job full-row" type="button" data-job="${esc(job.id)}"><span class="job-icon">${icon('stack')}</span><span class="job-info"><strong>${esc(job.name)}</strong><small>${job.tracks.length} tracks · ${new Date(job.created).toLocaleString()}</small></span><span class="job-status">${icon('check')} Ready</span></button>`).join('') : empty('Generated batches will appear here.')}</section>
     <section class="panel view-panel"><h2>Sample batches</h2>${exampleJobs.map(job=>`<button class="job full-row" type="button" data-job="${job.id}"><span class="job-icon">${icon('wave')}</span><span class="job-info"><strong>${job.name}</strong><small>${job.tracks.length} tracks</small></span>${icon('arrow')}</button>`).join('')}</section>`;
 }
-const renderers = {studio:overview,batch:batchPage,variations:variationPage,catalog:catalogPage,liked:()=>catalogPage(true),playlists:playlistPage,history:historyPage,results:jobPage};
-function render() {
-  main.innerHTML = renderers[current.view]();
+async function ordersPage() {
+  if (!sessionUser) return `${pageHead('Account','My orders','Sign in to track every generation as an order.')}${empty('You are not signed in.')}`;
+  let orders = [];
+  try { orders = (await api('/orders')).orders; }
+  catch (error) { return `${pageHead('Account','My orders','Sign in to track every generation as an order.')}${empty(error.message)}`; }
+  return `${pageHead('Account','My orders','Every generated batch is stored here with its payment status.',btn('New batch','bolt','data-go="batch"','primary'))}
+    <section class="panel view-panel"><h2>Orders</h2>
+      ${orders.length ? orders.map(order => `<div class="account-line">
+        <div><strong>${esc(order.name)}</strong><br><small>${esc(order.id)} · ${new Date(order.created).toLocaleString()} · ${order.trackCount} tracks · $${(order.priceCents/100).toFixed(2)}</small></div>
+        <div><span class="${order.status === 'paid' ? 'status-paid' : 'status-pending'}">${order.status === 'paid' ? 'Paid' : 'Awaiting payment'}</span>
+        ${order.status === 'paid' ? '' : btn('Pay','bolt',`data-pay-order="${esc(order.id)}"`)}</div>
+      </div>`).join('') : empty('No orders yet. Generate a batch to create one.')}
+    </section>`;
+}
+async function billingPage() {
+  const config = '<p>Each generated track costs $0.10. Payments are processed by OpenPay (DV-merchant) in USD; the payment form supports 22 crypto currencies.</p>';
+  return `${pageHead('Account','Billing','Create an order, then pay from My orders.',btn('My orders','clock','data-go="orders"','primary'))}
+    <section class="panel view-panel"><h2>How billing works</h2>${config}
+      <p>Payment links are created by the server from the saved order amount — the client never sends the price.</p>
+      <p>Paid status is set only by a signed OpenPay webhook; repeated webhooks do not duplicate payments.</p>
+    </section>`;
+}
+const renderers = {studio:overview,batch:batchPage,variations:variationPage,catalog:catalogPage,liked:()=>catalogPage(true),playlists:playlistPage,history:historyPage,results:jobPage,orders:ordersPage,billing:billingPage};
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const html = await renderers[current.view]();
+  if (seq !== renderSeq) return;
+  main.innerHTML = html;
   $('#breadcrumb').textContent = views[current.view];
   document.querySelectorAll('.nav-item').forEach(node=>{
     const active = node.dataset.go === current.view || current.view === 'results' && node.dataset.go === 'history';
@@ -668,6 +730,25 @@ function showPresets() {
 function showImport() {
   showDialog('Import prompt CSV','<p>Include a <strong>prompt</strong> column. Optional columns are title, genre, mood, bpm and duration in seconds. Each row uses the selected number of variations.</p><input type="file" class="dialog-input" id="csv-file" accept=".csv,text/csv" aria-label="Choose a CSV file">');
 }
+function showAuth(mode='login') {
+  const isRegister = mode === 'register';
+  showDialog(isRegister ? 'Create account' : 'Sign in',
+    `<form class="auth-form" id="auth-form" data-mode="${isRegister ? 'register' : 'login'}">
+      <label for="auth-email">Email</label>
+      <input class="dialog-input" id="auth-email" name="email" type="email" required autocomplete="email" autofocus placeholder="you@example.com">
+      <label for="auth-password">Password</label>
+      <input class="dialog-input" id="auth-password" name="password" type="password" required minlength="8" autocomplete="${isRegister ? 'new-password' : 'current-password'}" placeholder="8+ characters">
+      <button class="button primary" type="submit">${isRegister ? 'Create account' : 'Sign in'}</button>
+      <div class="auth-switch">${isRegister ? 'Already registered? <button type="button" data-action="login">Sign in</button>' : 'New here? <button type="button" data-action="register">Create account</button>'}</div>
+    </form>`);
+}
+function showUserMenu() {
+  showDialog(sessionUser ? sessionUser.email : 'Account',
+    `${menu('My orders','clock','data-go="orders"')}
+     ${menu('Billing','bolt','data-go="billing"')}
+     ${menu('Toggle theme','sliders','data-action="theme"')}
+     ${menu('Sign out','close','data-action="logout"')}`);
+}
 function showDelete(playlistId) {
   const playlist = db.playlists.find(p=>p.id===playlistId);
   if (!playlist) return;
@@ -682,6 +763,8 @@ document.addEventListener('click',event=>{
   if (!target) return;
   const d = target.dataset;
   if (d.go) { navigate(d.go);return; }
+  if (d.payOrder) { api(`/orders/${d.payOrder}/pay`,{method:'POST'}).then(result => { if (result.payUrl) window.open(result.payUrl,'_blank','noopener'); else notify('This order is already paid.'); }).catch(error => notify(error.message)); return; }
+  if (d.payUrl) { window.open(d.payUrl,'_blank','noopener'); dialog.close(); return; }
   if (d.filter) { current.filter=d.filter;render();return; }
   if (d.play) { playTrack(d.play,queueForTrack(d.play));return; }
   if (d.like) { like(d.like);return; }
@@ -752,6 +835,12 @@ document.addEventListener('click',event=>{
     const queue = [...dialog.querySelectorAll('[data-search-play]')].map(button=>button.dataset.searchPlay);
     dialog.close();playTrack(d.searchPlay,queue);return;
   }
+  if (d.action === 'auth') { showAuth('login'); return; }
+  if (d.action === 'register') { showAuth('register'); return; }
+  if (d.action === 'login') { showAuth('login'); return; }
+  if (d.action === 'user-menu') { showUserMenu(); return; }
+  if (d.action === 'theme') { applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); dialog.close(); return; }
+  if (d.action === 'logout') { api('/auth/logout',{method:'POST'}).finally(() => { setUser(null);dialog.close();navigate('studio');notify('Signed out.'); }); return; }
   if (d.action === 'search') showSearch();
   if (d.action === 'presets') showPresets();
   if (d.action === 'csv') showImport();
@@ -798,11 +887,24 @@ document.addEventListener('change',event=>{
     $('#selection-count').textContent=`(${current.selection.size})`;
   }
 });
-document.addEventListener('submit',event=>{
-  if (!['batch-form','playlist-form','variation-form'].includes(event.target.id)) return;
+document.addEventListener('submit',async event=>{
+  if (!['batch-form','playlist-form','variation-form','auth-form'].includes(event.target.id)) return;
   event.preventDefault();
+  if (event.target.id === 'auth-form') {
+    const mode = event.target.dataset.mode;
+    try {
+      const result = await api(`/auth/${mode}`, { method:'POST', body:{ email:event.target.email.value, password:event.target.password.value } });
+      setUser(result.user);dialog.close();render();notify(mode === 'register' ? 'Account created.' : 'Signed in.');
+    } catch (error) { notify(error.message); }
+    return;
+  }
   if(event.target.id==='batch-form') generateBatch();
   if(event.target.id==='playlist-form') savePlaylist();
   if(event.target.id==='variation-form') generateVariations();
 });
-readRoute();
+$('#theme-toggle').addEventListener('click',()=>applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+(async () => {
+  try { setUser((await api('/me')).user); } catch { setUser(null); }
+  applyTheme(localStorage.getItem('spottygun-theme') || 'dark');
+  readRoute();
+})();
