@@ -34,3 +34,22 @@ test('randomize is deterministic for a fixed rng', () => {
   assert.deepEqual(b, c);
   for (const lane of C.LANES) assert.equal(b.lanes[lane].length, 16);
 });
+
+test('setLane replaces one lane with 16 binary steps', () => {
+  const a = C.defaultComposition();
+  const b = C.setLane(a, 'drums', Array(16).fill(1));
+  assert.deepEqual(b.lanes.drums, Array(16).fill(1));
+  assert.deepEqual(b.lanes.bass, a.lanes.bass);
+  assert.deepEqual(a.lanes.drums, C.defaultComposition().lanes.drums);
+  assert.throws(() => C.setLane(a, 'lead', [1, 0]), /16 steps/);
+});
+
+test('validateComposition clamps bpm, bars, seed and pattern length', () => {
+  const bad = {genre: 'Synthwave', bpm: 1000, bars: 99, seed: -1,
+    lanes: {drums: [1, 1], bass: [], chords: [], lead: []}};
+  const v = C.validateComposition(bad);
+  assert.equal(v.bpm, 190);
+  assert.equal(v.bars, 8);
+  assert.equal(v.seed, 0);
+  for (const lane of C.LANES) assert.equal(v.lanes[lane].length, 16);
+});
